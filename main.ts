@@ -3,8 +3,9 @@
  * Copies game/ and screenshots/ into the output directory and writes deterministic dossier.json.
  */
 
-import { cpSync, existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { buildDossier, DossierError } from './vendor/makefun-game.ts';
 
 const CAPS = {
@@ -35,7 +36,8 @@ function summarizeDirectory(dirPath: string): { files: number; bytes: number } {
 }
 
 function main(): void {
-  const rootDir = process.cwd();
+  const scriptDir = dirname(fileURLToPath(import.meta.url));
+  const rootDir = resolve(process.env.MAKEFUN_BOT_DIR ?? scriptDir);
   const outputDir = resolve(process.env.MAKEFUN_OUTPUT_DIR ?? '/output');
 
   const srcGame = join(rootDir, 'game');
@@ -59,8 +61,24 @@ function main(): void {
   cpSync(srcGame, destGame, { recursive: true });
   cpSync(srcScreenshots, destScreenshots, { recursive: true });
 
+  const ensureReadable = (target: string): void => {
+    const st = statSync(target);
+    if (st.isDirectory()) {
+      chmodSync(target, 0o755);
+      for (const name of readdirSync(target)) {
+        ensureReadable(join(target, name));
+      }
+    } else if (st.isFile()) {
+      chmodSync(target, 0o644);
+    }
+  };
+  ensureReadable(destGame);
+  ensureReadable(destScreenshots);
+
+  const dossierPath = join(outputDir, 'dossier.json');
   const dossierBytes = buildDossier(outputDir, CAPS);
-  writeFileSync(join(outputDir, 'dossier.json'), dossierBytes);
+  writeFileSync(dossierPath, dossierBytes);
+  chmodSync(dossierPath, 0o644);
 
   const gameStats = summarizeDirectory(destGame);
   const shotStats = summarizeDirectory(destScreenshots);
