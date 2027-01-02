@@ -2,11 +2,13 @@
  * Solstice Rink — Main game controller, input handling, fixed-cap loop, and state wiring.
  */
 
-import { SHEET, STONE } from './constants.js';
+import { AI_LEVELS, SHEET, STONE } from './constants.js';
 import { createStone, predictAimPath, stepPhysics } from './icePhysics.js';
 import { SweepTrail } from './sweepTrail.js';
-import { advanceTurn, createMatchState, getHouseRankings, startNextEnd } from './curlingRules.js';
+import { advanceTurn, createMatchState, getHouseRankings, isInFreeGuardZone, startNextEnd } from './curlingRules.js';
 import { chooseAiShot } from './aiSkip.js';
+import { measureHouseCaliper } from './caliper.js';
+import { buildShotCall } from './shotCalls.js';
 import { SoundEngine } from './soundEngine.js';
 import { computeViewport, renderRink, screenToSheet } from './rinkRenderer.js';
 import { getHudHitRegions, renderHud } from './hudBoard.js';
@@ -34,6 +36,9 @@ const state = {
   shotRockId: null,
   shotRockTeam: null,
   shotRockCount: 0,
+  caliper: { ranked: [], shot: null, runnerUp: null, isTightMeasure: false },
+  activeShotCall: 'draw',
+  preShotGuards: [],
   statusBanner: '',
   bannerTimer: 0,
   skipCallout: '',
@@ -93,6 +98,7 @@ function spawnRipple(x, y, maxR = 46, color = 'rgba(251, 191, 36, {a})') {
 
 function updateHouseStatus() {
   const rankings = getHouseRankings(state.stones);
+  state.caliper = measureHouseCaliper(state.stones);
   if (rankings.length === 0) {
     state.shotRockId = null;
     state.shotRockTeam = null;
@@ -108,6 +114,23 @@ function updateHouseStatus() {
   state.shotRockId = rankings[0].stone.id;
   state.shotRockTeam = leadTeam;
   state.shotRockCount = count;
+}
+
+function applyShotCall(callId) {
+  const call = buildShotCall(callId, state.stones, state.spin);
+  state.activeShotCall = call.callId;
+  state.aimX = call.aimX;
+  state.weight = call.weight;
+  state.spin = call.spin;
+  refreshAimPreview();
+  setSkipCallout(call.label === 'FREEZE' ? 'FREEZE IT!' : call.label === 'TAKEOUT' ? 'TAKE IT OUT!' : call.label === 'GUARD' ? 'GUARD CENTER' : 'DRAW BUTTON!', 'player', 1.4);
+}
+
+function cycleAiLevel() {
+  const idx = AI_LEVELS.findIndex((l) => l.id === state.match.aiLevel);
+  const next = AI_LEVELS[(idx + 1) % AI_LEVELS.length];
+  state.match.aiLevel = next.id;
+  setBanner(`AI SKIP DIFFICULTY: ${next.label}`, 1.5);
 }
 
 function refreshAimPreview() {
@@ -171,13 +194,16 @@ function spawnSweepFrost(stone) {
 }
 
 function resetMatch() {
-  state.match = createMatchState();
+  const keepLevel = state.match.aiLevel || 'pro';
+  state.match = createMatchState(keepLevel);
   state.stones = [];
   state.activeStone = null;
   state.nextStoneId = 1;
   state.aimX = SHEET.centerX;
   state.weight = STONE.defaultWeight;
   state.spin = 1;
+  state.activeShotCall = 'draw';
+  state.preShotGuards = [];
   state.aimPreview = null;
   state.isSweeping = false;
   state.sweepHeld = false;
@@ -198,6 +224,10 @@ function throwStone(team, aimX, weight, spin) {
   const dy = SHEET.teeY - SHEET.deliveryY;
   const len = Math.hypot(dx, dy) || 1;
   sweepTrail.resetStroke();
+
+  state.preShotGuards = state.stones
+    .filter((s) => isInFreeGuardZone(s))
+    .map((s) => ({ id: s.id, team: s.team, x: s.x, y: s.y }));
 
   const stone = createStone({
     id: `${team}_${state.nextStoneId++}`,
@@ -268,6 +298,14 @@ window.addEventListener('keydown', (e) => {
   } else if (e.code === 'KeyE') {
     state.spin = 1;
     refreshAimPreview();
+  } else if (e.code === 'Digit1' && state.match.phase === 'aim') {
+    applyShotCall('draw');
+  } else if (e.code === 'Digit2' && state.match.phase === 'aim') {
+    applyShotCall('guard');
+  } else if (e.code === 'Digit3' && state.match.phase === 'aim') {
+    applyShotCall('freeze');
+  } else if (e.code === 'Digit4' && state.match.phase === 'aim') {
+    applyShotCall('takeout');
   } else if (e.code === 'KeyM') {
     state.muted = !state.muted;
     sound.muted = state.muted;
@@ -335,6 +373,18 @@ canvas.addEventListener('pointerdown', (e) => {
   if (pointInRect(px, py, hits.reset)) {
     resetMatch();
     return;
+  }
+  if (pointInRect(px, py, hits.aiLevel)) {
+    cycleAiLevel();
+    return;
+  }
+  if (state.match.phase === 'aim' && hits.shotCalls) {
+    for (let i = 0; i < hits.shotCalls.length; i++) {
+      if (pointInRect(px, py, hits.shotCalls[i])) {
+        applyShotCall(hits.shotCalls[i].id);
+        return;
+      }
+    }
   }
 
   sound.ensureContext();
@@ -446,7 +496,11 @@ function loop(ts) {
       state.activeStone = null;
       state.isSweeping = false;
       state.sweepHeld = false;
-      const summary = advanceTurn(state.match, state.stones);
+      const summary = advanceTurn(state.match, state.stones, state.preShotGuards);
+      state.preShotGuards = [];
+      if (state.match.fgzViolation) {
+        setBanner('FGZ VIOLATION — GUARD RESTORED', 2.0);
+      }
       updateHouseStatus();
       refreshAimPreview();
       if (summary) {

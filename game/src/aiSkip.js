@@ -3,7 +3,7 @@
  * Evaluates Draw, Guard, and Takeout candidates via full stepPhysics rollout.
  */
 
-import { SHEET, STONE } from './constants.js';
+import { SHEET, STONE, getAiLevelMeta } from './constants.js';
 import { createStone, stepPhysics } from './icePhysics.js';
 import { getHouseRankings, scoreEnd } from './curlingRules.js';
 
@@ -150,20 +150,24 @@ export function chooseAiShot(stones, sweepTrail, match) {
     }
   }
 
+  const levelMeta = getAiLevelMeta(match.aiLevel);
   let best = candidates[0];
   let bestScore = -Infinity;
 
   for (let i = 0; i < candidates.length; i++) {
     const c = candidates[i];
-    const score = evaluateCandidate(c, stones, sweepTrail, match);
+    let score = evaluateCandidate(c, stones, sweepTrail, match);
+    if (c.type === 'takeout') {
+      score -= levelMeta.takeoutPenalty;
+    }
     if (score > bestScore) {
       bestScore = score;
       best = c;
     }
   }
 
-  const jitterX = (Math.random() - 0.5) * 3.5;
-  const jitterW = (Math.random() - 0.5) * 4.5;
+  const jitterX = (Math.random() - 0.5) * levelMeta.jitterX;
+  const jitterW = (Math.random() - 0.5) * levelMeta.jitterW;
 
   return {
     type: best.type,

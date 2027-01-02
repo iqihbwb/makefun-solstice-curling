@@ -42,7 +42,18 @@ export const STONE = Object.freeze({
 export const MATCH = Object.freeze({
   totalEnds: 4,
   stonesPerTeam: 4,
+  fgzStones: 3, // Free Guard Zone active during the first 3 stones of each end
 });
+
+export const AI_LEVELS = Object.freeze([
+  { id: 'club', label: 'CLUB', jitterX: 11, jitterW: 14, takeoutPenalty: 25 },
+  { id: 'pro', label: 'PRO', jitterX: 4.5, jitterW: 6, takeoutPenalty: 0 },
+  { id: 'champ', label: 'CHAMP', jitterX: 1.4, jitterW: 2, takeoutPenalty: -18 },
+]);
+
+export function getAiLevelMeta(levelId) {
+  return AI_LEVELS.find((l) => l.id === levelId) ?? AI_LEVELS[1];
+}
 
 export const TEAMS = Object.freeze({
   CRIMSON: {

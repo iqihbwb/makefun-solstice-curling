@@ -3,7 +3,8 @@
  * Renders Scoreboard, Delivery Telemetry, zoomed House Cam, bottom prompt, and modals.
  */
 
-import { LAYOUT, SHEET, STONE, TEAMS, getTeamMeta, getWeightZone } from './constants.js';
+import { LAYOUT, SHEET, STONE, TEAMS, getAiLevelMeta, getTeamMeta, getWeightZone } from './constants.js';
+import { SHOT_CALLS } from './shotCalls.js';
 
 function drawPanel(ctx, x, y, w, h, radius = 12, highlight = null) {
   ctx.save();
@@ -63,7 +64,26 @@ export function getHudLayout(width, height) {
   const soundBtn = { x: width - padX - 96, y: bottomY, w: 96, h: 28 };
   const resetBtn = { x: width - padX - 184, y: bottomY, w: 80, h: 28 };
 
-  return { scoreRect, telRect, camRect, spinBtn, soundBtn, resetBtn, isCompact };
+  const aiBtn = {
+    x: scoreRect.x + 206,
+    y: scoreRect.y + 8,
+    w: 76,
+    h: 20,
+  };
+
+  const callBtnGap = 8;
+  const callBtnW = Math.floor((telRect.w - 28 - callBtnGap * 3) / 4);
+  const callBtns = SHOT_CALLS.map((sc, idx) => ({
+    id: sc.id,
+    key: sc.key,
+    label: sc.label,
+    x: telRect.x + 14 + idx * (callBtnW + callBtnGap),
+    y: telRect.y + 86,
+    w: callBtnW,
+    h: 26,
+  }));
+
+  return { scoreRect, telRect, camRect, spinBtn, soundBtn, resetBtn, aiBtn, callBtns, isCompact };
 }
 
 export function getHudHitRegions(width, height) {
@@ -72,6 +92,8 @@ export function getHudHitRegions(width, height) {
     spin: layout.spinBtn,
     sound: layout.soundBtn,
     reset: layout.resetBtn,
+    aiLevel: layout.aiBtn,
+    shotCalls: layout.callBtns,
   };
 }
 
@@ -93,7 +115,36 @@ function renderScoreboard(ctx, state, rect) {
 
   ctx.fillStyle = '#7dd3fc';
   ctx.font = '700 11px ui-monospace, SFMono-Regular, Menlo, monospace';
-  ctx.fillText(`END ${match.end}/${match.totalEnds}`, x + 128, y + 21);
+  const endText = match.isExtraEnd ? 'EXTRA END' : `END ${match.end}/${match.totalEnds}`;
+  ctx.fillText(endText, x + 128, y + 21);
+
+  // Clickable AI Skip level chip
+  const aiMeta = getAiLevelMeta(match.aiLevel);
+  const aiBtn = { x: x + 206, y: y + 8, w: 76, h: 20 };
+  ctx.fillStyle = 'rgba(56, 189, 248, 0.12)';
+  ctx.strokeStyle = 'rgba(56, 189, 248, 0.45)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.roundRect(aiBtn.x, aiBtn.y, aiBtn.w, aiBtn.h, 10);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = '#bae6fd';
+  ctx.font = '700 9.5px ui-monospace, SFMono-Regular, Menlo, monospace';
+  ctx.textAlign = 'center';
+  ctx.fillText(`AI: ${aiMeta.label}`, aiBtn.x + aiBtn.w * 0.5, aiBtn.y + 13.5);
+
+  // FGZ Active amber indicator
+  if (match.fgzActive) {
+    ctx.fillStyle = 'rgba(251, 191, 36, 0.16)';
+    ctx.strokeStyle = 'rgba(251, 191, 36, 0.65)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.roundRect(x + 288, y + 8, 52, 20, 10);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#fde047';
+    ctx.fillText('FGZ ON', x + 314, y + 21.5);
+  }
 
   const badgeText = shotRockTeam
     ? `SHOT: ${getTeamMeta(shotRockTeam).name} +${shotRockCount}`
@@ -232,7 +283,7 @@ function renderScoreboard(ctx, state, rect) {
   }
 }
 
-function renderTelemetry(ctx, state, rect, spinBtn) {
+function renderTelemetry(ctx, state, rect, spinBtn, callBtns) {
   const { x, y, w, h } = rect;
   drawPanel(ctx, x, y, w, h);
 
@@ -331,46 +382,23 @@ function renderTelemetry(ctx, state, rect, spinBtn) {
   ctx.lineTo(x + w - 14, y + 79);
   ctx.stroke();
 
-  const itemsRow1 = [
-    ['MOUSE / ↑↓', 'Aim line'],
-    ['WHEEL / ←→', 'Weight'],
-    ['Q / E', 'Spin'],
-  ];
-  const itemsRow2 = [
-    ['SPACE / CLICK', 'Throw · Sweep'],
-    ['M', 'Audio'],
-    ['R', 'New Match'],
-  ];
+  // 4 Clickable Tactical Shot Call buttons (1-4)
+  for (let i = 0; i < callBtns.length; i++) {
+    const btn = callBtns[i];
+    const active = state.activeShotCall === btn.id;
+    ctx.fillStyle = active ? 'rgba(220, 53, 69, 0.24)' : 'rgba(15, 23, 42, 0.72)';
+    ctx.strokeStyle = active ? 'rgba(255, 138, 149, 0.85)' : 'rgba(148, 179, 214, 0.26)';
+    ctx.lineWidth = active ? 1.4 : 1;
+    ctx.beginPath();
+    ctx.roundRect(btn.x, btn.y, btn.w, btn.h, 7);
+    ctx.fill();
+    ctx.stroke();
 
-  const drawRow = (items, ry) => {
-    let cx = x + 14;
-    for (let i = 0; i < items.length; i++) {
-      const [key, desc] = items[i];
-      ctx.font = '700 9.5px ui-monospace, SFMono-Regular, Menlo, monospace';
-      const kw = ctx.measureText(key).width + 12;
-      ctx.fillStyle = 'rgba(148, 179, 214, 0.14)';
-      ctx.strokeStyle = 'rgba(148, 179, 214, 0.28)';
-      ctx.lineWidth = 0.8;
-      ctx.beginPath();
-      ctx.roundRect(cx, ry - 11, kw, 15, 4);
-      ctx.fill();
-      ctx.stroke();
-
-      ctx.fillStyle = '#e2e8f0';
-      ctx.textAlign = 'center';
-      ctx.fillText(key, cx + kw * 0.5, ry - 0.5);
-
-      ctx.fillStyle = '#94a3b8';
-      ctx.font = '600 10.5px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
-      ctx.textAlign = 'left';
-      ctx.fillText(desc, cx + kw + 6, ry);
-
-      cx += kw + ctx.measureText(desc).width + 20;
-    }
-  };
-
-  drawRow(itemsRow1, y + 93);
-  drawRow(itemsRow2, y + 112);
+    ctx.fillStyle = active ? '#ffffff' : '#cbd5e1';
+    ctx.font = '800 10px ui-monospace, SFMono-Regular, Menlo, monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText(`[${btn.key}] ${btn.label}`, btn.x + btn.w * 0.5, btn.y + 16.5);
+  }
 }
 
 function renderHouseCam(ctx, state, rect) {
@@ -387,8 +415,8 @@ function renderHouseCam(ctx, state, rect) {
   ctx.fillText('LIVE', x + w - 12, y + 17);
 
   const camCx = x + w * 0.5;
-  const camCy = y + h * 0.58;
-  const camRadius = Math.min(44, (h - 36) * 0.5);
+  const camCy = y + h * 0.52;
+  const camRadius = Math.min(39, (h - 46) * 0.5);
   const zoomScale = camRadius / SHEET.houseRadii[0];
 
   ctx.save();
@@ -428,6 +456,25 @@ function renderHouseCam(ctx, state, rect) {
     }
   }
 
+  // Precision caliper lines from button to top 2 closest stones
+  const caliper = state.caliper;
+  if (caliper && caliper.ranked.length > 0) {
+    const topN = Math.min(2, caliper.ranked.length);
+    for (let i = 0; i < topN; i++) {
+      const entry = caliper.ranked[i];
+      const sx = camCx + (SHEET.teeY - entry.stone.y) * zoomScale;
+      const sy = camCy + (entry.stone.x - SHEET.centerX) * zoomScale;
+      ctx.strokeStyle = i === 0 ? '#fbbf24' : 'rgba(255, 255, 255, 0.72)';
+      ctx.lineWidth = i === 0 ? 1.5 : 1;
+      ctx.setLineDash([2, 2]);
+      ctx.beginPath();
+      ctx.moveTo(camCx, camCy);
+      ctx.lineTo(sx, sy);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+  }
+
   for (let i = 0; i < state.stones.length; i++) {
     const s = state.stones[i];
     if (!s.alive) continue;
@@ -451,6 +498,19 @@ function renderHouseCam(ctx, state, rect) {
   ctx.beginPath();
   ctx.arc(camCx, camCy, camRadius + 5, 0, Math.PI * 2);
   ctx.stroke();
+
+  // Caliper distance readout footer inside House Cam card
+  ctx.font = '700 9px ui-monospace, SFMono-Regular, Menlo, monospace';
+  ctx.textAlign = 'center';
+  if (caliper && caliper.shot) {
+    const c1 = caliper.shot.label;
+    const c2 = caliper.runnerUp ? ` · ${caliper.runnerUp.label}` : '';
+    ctx.fillStyle = caliper.isTightMeasure ? '#fde047' : '#cbd5e1';
+    ctx.fillText(caliper.isTightMeasure ? `MEASURE ${c1}` : `CAL ${c1}${c2}`, x + w * 0.5, y + h - 6);
+  } else {
+    ctx.fillStyle = '#64748b';
+    ctx.fillText('CALIPER: OPEN', x + w * 0.5, y + h - 6);
+  }
 }
 
 function renderBottomBar(ctx, state, viewport, layout) {
@@ -624,7 +684,7 @@ function renderModal(ctx, state, viewport) {
 export function renderHud(ctx, state, viewport) {
   const layout = getHudLayout(viewport.width, viewport.height);
   renderScoreboard(ctx, state, layout.scoreRect);
-  renderTelemetry(ctx, state, layout.telRect, layout.spinBtn);
+  renderTelemetry(ctx, state, layout.telRect, layout.spinBtn, layout.callBtns);
   renderHouseCam(ctx, state, layout.camRect);
   renderBottomBar(ctx, state, viewport, layout);
   renderModal(ctx, state, viewport);

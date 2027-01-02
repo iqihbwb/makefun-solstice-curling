@@ -414,6 +414,35 @@ function drawAimPreview(ctx, aimPreview, timeSec) {
   if (!aimPreview || !aimPreview.points || aimPreview.points.length < 2) return;
 
   ctx.save();
+
+  // 1. Counterfactual SWEEP GHOST arc (straighter, longer cyan curve showing sweeping effect)
+  if (aimPreview.sweptPoints && aimPreview.sweptPoints.length >= 2) {
+    ctx.strokeStyle = 'rgba(14, 165, 233, 0.58)';
+    ctx.lineWidth = 2.6;
+    ctx.setLineDash([4, 4]);
+    ctx.lineDashOffset = -timeSec * 34;
+    ctx.beginPath();
+    ctx.moveTo(aimPreview.sweptPoints[0].x, aimPreview.sweptPoints[0].y);
+    for (let i = 1; i < aimPreview.sweptPoints.length; i++) {
+      ctx.lineTo(aimPreview.sweptPoints[i].x, aimPreview.sweptPoints[i].y);
+    }
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    if (aimPreview.sweptAlive) {
+      ctx.fillStyle = 'rgba(56, 189, 248, 0.14)';
+      ctx.strokeStyle = 'rgba(2, 132, 199, 0.88)';
+      ctx.lineWidth = 1.8;
+      ctx.setLineDash([3, 3]);
+      ctx.beginPath();
+      ctx.arc(aimPreview.sweptEndX, aimPreview.sweptEndY, STONE.radius, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+  }
+
+  // 2. Natural NO-SWEEP trajectory (red dashed curve)
   ctx.strokeStyle = 'rgba(15, 23, 42, 0.25)';
   ctx.lineWidth = 4.2;
   ctx.setLineDash([7, 6]);
@@ -710,5 +739,29 @@ export function renderRink(ctx, state, viewport) {
   drawArenaAtmosphere(ctx, state, viewport);
   drawAmbientFrost(ctx, viewport, state.timeSec);
   drawUprightLabels(ctx, viewport);
+
+  // Draw crisp upright SWEEP GHOST gain pill near the swept ghost ring when aiming
+  if (state.match.phase === 'aim' && state.aimPreview && state.aimPreview.sweptAlive && state.aimPreview.sweepGainM >= 0.25) {
+    const sp = sheetToScreen(state.aimPreview.sweptEndX, state.aimPreview.sweptEndY, viewport);
+    const label = `SWEEP +${state.aimPreview.sweepGainM.toFixed(1)}m`;
+    ctx.save();
+    ctx.font = '800 9.5px ui-monospace, SFMono-Regular, Menlo, monospace';
+    const tw = ctx.measureText(label).width + 12;
+    const lx = Math.min(viewport.offsetX + viewport.sheetWidthPx - tw - 6, Math.max(viewport.offsetX + 6, sp.x - tw * 0.5));
+    const ly = Math.max(viewport.offsetY + 6, sp.y - 28);
+    ctx.fillStyle = 'rgba(12, 30, 52, 0.9)';
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.roundRect(lx, ly, tw, 16, 8);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#7dd3fc';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, lx + tw * 0.5, ly + 8.5);
+    ctx.restore();
+  }
+
   drawCalloutBubble(ctx, state, viewport);
 }
